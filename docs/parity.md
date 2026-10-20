@@ -19,7 +19,8 @@ binaries in the repository and no regional account dependency.
 | OBS | Native WebSocket v5 identify/auth/request client; form for common operations | Authenticated local fake-server roundtrip and failure handling pass; real OBS not configured |
 | Reconnect/background controller | Dedicated I/O thread, device lock, user service, file reload | Live desktop controller launch/exit tested with N3 accessible; config reload tested; no service enabled by default. Unplug-during-upload recovery still needs a dedicated test. |
 | Legacy profile imports | Manifest/directory/ZIP; selected known UUIDs; unsupported entries visible | Synthetic fixtures pass; supplied real profiles checked read-only, no action execution |
-| Regional dependencies | Core local actions have no vendor login, region check, activation or store dependency | No specific vendor region lock was proven or patched |
+| Device-dependent language restriction | Original Chinese-device language gate confirmed in IDA, including `6603:1002`; omitted from the replacement | Linux interface stays English when connected. See [language restriction](language-restriction.md). Full UI localization is not implemented. |
+| Vendor account/region services | Local actions have no vendor login, activation or store dependency | Core operation uses the device directly |
 | Vendor plugins/marketplace/cloud | Not implemented | Windows binary plugins cannot be reused as native Linux plugins |
 | Animated icons/backgrounds, screensaver | Not implemented | Firmware-specific stream formats need separate investigation |
 | Mouse, sound playback, microphone, UDP | Native uinput pointer, pw-play/ffplay, wpctl, UDP sender | Dispatch tests cover destination, arguments and backends; live audio/input not executed during tests. Per-application audio routing remains absent. |

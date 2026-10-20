@@ -58,10 +58,13 @@ a localhost WebSocket bridge on port 18618, but that bridge must not be treated
 as the N3 USB protocol. Routes such as `/auth` in this keyboard UI also do not
 establish a region restriction in the N3 application.
 
-No Chinese region-lock enforcement has been established by this inspection.
-The independent Linux implementation can operate locally without a vendor
-account, regional service, store connection, or vendor binary. That is an
-implementation choice, not proof that a particular vendor gate was removed.
+The initial REA artifact/JavaScript inspection did not establish a language
+restriction. After the user clarified the behavior, focused direct IDA MCP
+analysis confirmed a Chinese-device language gate in the native connection
+path, with `6603:1002` in its device table. See
+[device-dependent language restriction](language-restriction.md) for the
+specific functions and limits. The independent Linux implementation omits
+that gate and operates without vendor accounts, regional services or binaries.
 
 ## Tool recovery and limits
 

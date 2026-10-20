@@ -240,6 +240,13 @@ user-guide links also point at regional/vendor websites. These facts do not
 prove a firmware region lock, account entitlement requirement or a local HID
 protocol restriction.
 
+A later focused native inspection, after the user's clarification, did confirm
+a software language restriction: the connection path checks a Chinese-device
+table containing `6603:1002` and requires a Chinese UI language for that branch.
+This separate evidence is recorded in
+[language-restriction.md](language-restriction.md). The Linux replacement omits
+the gate and retains its English interface when the N3 connects.
+
 The Linux host can use an offline, account-free model, detect the requested
 `6603:1002` USB device locally, offer local profile editing and allow local
 assets without requiring marketplace login or a vendor region check. Those are

@@ -121,8 +121,11 @@ IDA MCP supplied native function/decompilation evidence. Original binaries,
 PDBs, decompiled listings, extracted JavaScript, fonts, firmware, trademarks,
 translations, and vendor images are excluded from this repository. Raw local
 research is kept outside it. No regional account, vendor store, activation,
-telemetry, or Chinese service is required by this implementation. Inspection
-has not established a specific vendor region-lock mechanism.
+telemetry, or Chinese service is required by this implementation. The original
+app's [device-dependent language restriction](docs/language-restriction.md),
+including its Chinese-device entry for `6603:1002`, was confirmed in IDA. The
+Linux interface stays English and never changes language when a device is
+connected. A multilingual UI selector is not yet implemented.
 
 Original project code is MIT licensed. StreamDock and Mirabox identify the
 hardware being supported; this is an unaffiliated project. Omitting binaries
