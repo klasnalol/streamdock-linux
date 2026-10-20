@@ -1,0 +1,2 @@
+# Only the N3 vendor HID interface, not its ordinary keyboard interface.
+ACTION!="remove", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="6603", ATTRS{idProduct}=="1002", ENV{ID_USB_INTERFACE_NUM}=="00", TAG+="uaccess"

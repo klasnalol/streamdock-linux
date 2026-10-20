@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=StreamDock Linux
+Comment=Configure Mirabox N3 keys and knobs
+Exec=streamdock-linux
+Icon=input-keyboard
+Terminal=false
+Categories=Utility;Settings;
+StartupNotify=true

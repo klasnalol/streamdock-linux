@@ -1,0 +1,5 @@
+include run.sh install.sh uv.lock
+recursive-include docs *.md
+recursive-include packaging *.rules *.desktop *.service
+recursive-include tests *.py
+global-exclude *.pyc *.pyo *.exe *.dll *.pdb *.i64 *.idb

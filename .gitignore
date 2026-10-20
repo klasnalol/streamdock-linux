@@ -1,0 +1,23 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+# Proprietary artifacts and disassembler output must never enter this tree.
+*.exe
+*.dll
+*.pdb
+*.i64
+*.idb
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+*.so
+*.dylib
+*.streamDockProfile
+*.sdProfile/

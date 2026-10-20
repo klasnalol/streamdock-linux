@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "streamdock-linux"
+version = "0.1.0"
+description = "Independent native Linux editor and HID controller for Mirabox N3"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = ["PySide6>=6.7,<7", "Pillow>=10,<13", "evdev>=1.7,<2", "websockets>=15,<17"]
+
+[project.scripts]
+streamdock-linux = "streamdock_linux.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.data-files]
+"share/applications" = ["packaging/streamdock-linux.desktop"]
+"share/streamdock-linux" = ["packaging/70-streamdock-n3.rules"]
