@@ -142,8 +142,8 @@ QT_QPA_PLATFORM=offscreen ./run.sh --preview --seconds 2 \
 
 See [protocol observations](docs/protocol.md),
 [the packaged feature inventory](docs/feature-inventory.md), and
-[REA findings](docs/rea-findings.md). REA CLI supplied static artifact evidence;
-IDA MCP supplied native function/decompilation evidence. Original binaries,
+[REA findings](docs/rea-findings.md).
+IDA supplied native function/decompilation evidence. Original binaries,
 PDBs, decompiled listings, extracted JavaScript, fonts, firmware, trademarks,
 translations, and vendor images are excluded from this repository. Raw local
 research is kept outside it. No regional account, vendor store, activation,
