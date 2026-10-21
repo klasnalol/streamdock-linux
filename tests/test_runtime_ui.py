@@ -105,10 +105,15 @@ class EditorTests(unittest.TestCase):
             dialog.deleteLater()
 
     def test_preview_worker_never_opens_hardware(self):
-        with patch("streamdock_linux.runtime.N3Device") as device:
+        with patch("streamdock_linux.runtime.N3Device") as device, \
+                patch("streamdock_linux.runtime.enumerate_devices") as enumerate_devices:
             self.controller.start()
-            self.assertTrue(self.controller.worker.wait(1000))
+            # Preview stays alive to animate the editor, without HID access.
+            self.assertFalse(self.controller.worker.wait(100))
+            self.controller.close()
+            self.assertTrue(self.controller.worker.isFinished())
             device.assert_not_called()
+            enumerate_devices.assert_not_called()
 
 
 if __name__ == "__main__":

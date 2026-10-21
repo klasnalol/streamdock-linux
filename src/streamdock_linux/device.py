@@ -1,6 +1,7 @@
 """Direct Linux hidraw I/O. No vendor libraries, firmware, or subprocesses."""
 
 from dataclasses import asdict, dataclass
+from collections import deque
 import os
 import fcntl
 from pathlib import Path
@@ -58,6 +59,7 @@ class N3Device:
         self.info = info
         self.fd: int | None = None
         self._write_lock = threading.RLock()
+        self._deferred_input = deque()
 
     def open(self):
         try:
@@ -71,6 +73,7 @@ class N3Device:
             if self.fd is not None:
                 os.close(self.fd)
                 self.fd = None
+            self._deferred_input.clear()
 
     def write(self, packet: bytes):
         if len(packet) != protocol.OUTPUT_SIZE + 1 or packet[0] != 0:
@@ -91,6 +94,11 @@ class N3Device:
                     select.select([], [self.fd], [], 0.05)
 
     def read(self, timeout: float = 0.1) -> bytes:
+        if self._deferred_input:
+            return self._deferred_input.popleft()
+        return self._read_raw(timeout)
+
+    def _read_raw(self, timeout: float) -> bytes:
         if self.fd is None:
             return b""
         if select.select([self.fd], [], [], timeout)[0]:
@@ -99,6 +107,29 @@ class N3Device:
             except BlockingIOError:
                 pass
         return b""
+
+    def set_background(self, jpeg: bytes):
+        """Set the full 320×240 panel, preserving controls received during ACK.
+
+        This stored backdrop is updated on scene/idle changes, rather than on
+        every animation frame. Live animation uses the indexed LCD regions.
+        """
+        packets = list(protocol.background_reports(jpeg))
+        with self._write_lock:
+            self.write(packets[0])
+            time.sleep(.02)
+            for packet in packets[1:]:
+                self.write(packet)
+                time.sleep(.002)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                payload = self._read_raw(min(.03, max(0, deadline - time.monotonic())))
+                if protocol.is_upload_ack(payload):
+                    self.write(protocol.finish())
+                    return
+                if payload:
+                    self._deferred_input.append(payload)
+            raise TimeoutError("N3 did not acknowledge the panel background")
 
     def firmware_version(self) -> str:
         """Read HID input report zero through GET_REPORT, without device writes."""
@@ -119,10 +150,19 @@ class N3Device:
     def set_images(self, images: list[bytes]):
         if len(images) != 6:
             raise ValueError("Expected six rendered key images")
+        self.set_key_images(dict(enumerate(images, 1)))
+
+    def set_key_images(self, images: dict[int, bytes]):
+        # Validate the entire update before sending any header to the device.
+        if any(type(key) is not int or not 1 <= key <= 6 for key in images):
+            raise ValueError("LCD image indices must be 1 through 6")
+        packets = [(key, list(protocol.image_reports(key, jpeg))) for key, jpeg in sorted(images.items())]
+        if not packets:
+            return
         # Prevent heartbeats/brightness from interleaving JPEG payload packets.
         with self._write_lock:
-            for key, jpeg in enumerate(images, 1):
-                for packet in protocol.image_reports(key, jpeg):
+            for key, reports in packets:
+                for packet in reports:
                     self.write(packet)
                     time.sleep(0.002)
             self.write(protocol.finish())

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 # N3: six LCD keys, three round buttons, three encoder presses, then three
 # encoder left/right pairs. Only the first six positions accept LCD artwork.
 KEY_COUNT = 18
@@ -174,12 +174,42 @@ class Profile:
 
 
 @dataclass
+class DisplayConfig:
+    background: str = ""
+    screensaver: str = ""
+    idle_seconds: int = 0
+    fps: int = 10
+    screensaver_mode: str = "clock"
+
+    def to_dict(self) -> dict:
+        return {"background": self.background, "screensaver": self.screensaver,
+                "idle_seconds": self.idle_seconds, "fps": self.fps,
+                "screensaver_mode": self.screensaver_mode}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> DisplayConfig:
+        data = _object(value, {"background", "screensaver", "idle_seconds", "fps", "screensaver_mode"}, "display settings")
+        idle = data.get("idle_seconds", 0)
+        fps = data.get("fps", 10)
+        if type(idle) is not int or not 0 <= idle <= 86400:
+            raise ConfigError("Screensaver delay must be between 0 and 86400 seconds")
+        if type(fps) is not int or not 1 <= fps <= 20:
+            raise ConfigError("Animation frame rate must be between 1 and 20")
+        mode = data.get("screensaver_mode", "clock")
+        if not isinstance(mode, str) or mode not in {"clock", "media", "blank"}:
+            raise ConfigError("Screensaver must be clock, media, or blank")
+        return cls(_string(data.get("background", ""), "Background path", 4096),
+                   _string(data.get("screensaver", ""), "Screensaver path", 4096), idle, fps, mode)
+
+
+@dataclass
 class AppConfig:
     version: int = SCHEMA_VERSION
     brightness: int = 75
     selected_profile: str = "default"
     profiles: list[Profile] = field(default_factory=lambda: [Profile()])
     selected_page: str = ""
+    display: DisplayConfig = field(default_factory=DisplayConfig)
 
     def to_dict(self) -> dict:
         return {
@@ -187,13 +217,14 @@ class AppConfig:
             "selected_profile": self.selected_profile,
             "profiles": [profile.to_dict() for profile in self.profiles],
             "selected_page": self.selected_page,
+            "display": self.display.to_dict(),
         }
 
     @classmethod
     def from_dict(cls, value: Any) -> AppConfig:
-        data = _object(value, {"version", "brightness", "selected_profile", "profiles", "selected_page"}, "configuration")
-        if type(data.get("version")) is not int or data["version"] != SCHEMA_VERSION:
-            raise ConfigError(f"Only configuration version {SCHEMA_VERSION} is supported")
+        data = _object(value, {"version", "brightness", "selected_profile", "profiles", "selected_page", "display"}, "configuration")
+        if type(data.get("version")) is not int or data["version"] not in (1, SCHEMA_VERSION):
+            raise ConfigError(f"Supported configuration versions are 1 and {SCHEMA_VERSION}")
         brightness = data.get("brightness", 75)
         if type(brightness) is not int or not 0 <= brightness <= 100:
             raise ConfigError("Brightness must be an integer from 0 to 100")
@@ -206,7 +237,11 @@ class AppConfig:
         selected_page = _string(data.get("selected_page", ""), "Selected page", 128)
         if selected_page and selected_page not in {page.id for profile in profiles if profile.id == selected for page in profile.pages}:
             raise ConfigError("Selected page does not exist in the selected profile")
-        return cls(SCHEMA_VERSION, brightness, selected, profiles, selected_page)
+        config = cls(SCHEMA_VERSION, brightness, selected, profiles, selected_page,
+                     DisplayConfig.from_dict(data.get("display", {})))
+        if data["version"] == 1:
+            migrate_legacy_wheel_defaults(config)
+        return config
 
     def validate(self) -> None:
         """Validate mutable editor state before saving it."""
@@ -225,6 +260,26 @@ def default_config() -> AppConfig:
         KeyConfig("Hello", "text", "Hello from StreamDock Linux!", color="#397E63"),
         KeyConfig("Mute", "media", "mute", color="#9A6342"),
         KeyConfig("Previous", "media", "previous", color="#77559B"),
+        KeyConfig("Mute", "media", "mute", color="#9A6342"),
+        KeyConfig("Mute", "media", "mute", color="#9A6342"),
+        KeyConfig("Mute", "media", "mute", color="#9A6342"),
+        KeyConfig("Volume -", "media", "volume_down", color="#9A6342"),
+        KeyConfig("Volume +", "media", "volume_up", color="#9A6342"),
+        KeyConfig("Volume -", "media", "volume_down", color="#9A6342"),
+        KeyConfig("Volume +", "media", "volume_up", color="#9A6342"),
+        KeyConfig("Volume -", "media", "volume_down", color="#9A6342"),
+        KeyConfig("Volume +", "media", "volume_up", color="#9A6342"),
+    ]
+    return AppConfig(profiles=[Profile(pages=[Page(keys=keys)])])
+
+
+def migrate_legacy_wheel_defaults(config: AppConfig) -> bool:
+    """Correct old stock encoder bindings while preserving customized controls.
+
+    Match the complete saved action, including its artwork, title and color.
+    A user who edited any part of a binding keeps that binding unchanged.
+    """
+    legacy = [
         KeyConfig("Play / Pause", "media", "play_pause", color="#77559B"),
         KeyConfig("Next", "media", "next", color="#77559B"),
         KeyConfig("Volume +", "media", "volume_up", color="#9A6342"),
@@ -235,7 +290,15 @@ def default_config() -> AppConfig:
         KeyConfig("Undo", "hotkey", "Ctrl+Z", color="#3366AA"),
         KeyConfig("Redo", "hotkey", "Ctrl+Shift+Z", color="#3366AA"),
     ]
-    return AppConfig(profiles=[Profile(pages=[Page(keys=keys)])])
+    corrected = default_config().profiles[0].pages[0].keys[9:]
+    changed = False
+    for profile in config.profiles:
+        for page in profile.pages:
+            for index, (old, new) in enumerate(zip(legacy, corrected), start=9):
+                if old != new and page.keys[index].to_dict() == old.to_dict():
+                    page.keys[index] = KeyConfig.from_dict(new.to_dict())
+                    changed = True
+    return changed
 
 
 class ConfigStore:

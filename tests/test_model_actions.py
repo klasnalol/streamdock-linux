@@ -28,7 +28,7 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(b.keys[0].title, "")
 
     def test_invalid_version_brightness_and_selected_profile_are_rejected(self):
-        for field, value in (("version", 2), ("version", True), ("brightness", -1),
+        for field, value in (("version", 3), ("version", True), ("brightness", -1),
                              ("brightness", 101), ("brightness", True),
                              ("selected_profile", "missing")):
             with self.subTest(field=field, value=value):

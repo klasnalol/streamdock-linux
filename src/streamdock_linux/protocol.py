@@ -75,6 +75,19 @@ def image_reports(key: int, jpeg: bytes) -> Iterator[bytes]:
         yield report(jpeg[offset:offset + OUTPUT_SIZE])
 
 
+def background_reports(jpeg: bytes) -> Iterator[bytes]:
+    """N3V25 whole-panel JPEG, LOG location 1 (not a firmware upload)."""
+    if not 4 <= len(jpeg) <= 1024 * 1024 or not jpeg.startswith(b"\xff\xd8") or not jpeg.endswith(b"\xff\xd9"):
+        raise ValueError("Expected a panel JPEG of at most 1 MiB")
+    yield command(b"LOG", len(jpeg).to_bytes(4, "big") + b"\x01", offset=8)
+    for offset in range(0, len(jpeg), OUTPUT_SIZE):
+        yield report(jpeg[offset:offset + OUTPUT_SIZE])
+
+
+def is_upload_ack(payload: bytes) -> bool:
+    return len(payload) >= 11 and payload[:3] == b"ACK" and payload[5:7] == b"OK" and payload[9] == 0
+
+
 def decode_input(payload: bytes, *, knob_press_state: int = 1) -> InputEvent | None:
     """Decode the vendor ACK/OK event envelope, ignoring other device replies.
 

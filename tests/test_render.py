@@ -8,10 +8,19 @@ import unittest
 from PIL import Image, ImageDraw
 
 from streamdock_linux.model import KeyConfig
-from streamdock_linux.render import key_jpeg
+from streamdock_linux.render import image_jpeg, key_jpeg
 
 
 class RenderingTests(unittest.TestCase):
+    def test_busy_animated_tile_fits_native_frame_budget(self):
+        import random
+        source = Image.frombytes("RGB", (64, 64), random.Random(17).randbytes(64 * 64 * 3))
+        encoded = image_jpeg(source, max_bytes=3000)
+        self.assertLessEqual(len(encoded), 3000)
+        with Image.open(io.BytesIO(encoded)) as decoded:
+            self.assertEqual(decoded.size, (64, 64))
+            decoded.load()
+
     def test_n3_wire_jpeg_rotates_top_marker_clockwise_to_right(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "asymmetric.png"

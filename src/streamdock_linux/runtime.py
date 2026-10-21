@@ -14,15 +14,17 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from . import protocol
 from .actions import ActionRunner
 from .device import N3Device, enumerate_devices
+from .display import DisplayScene
 from .model import AppConfig, ConfigStore
 from .obs import execute_obs
-from .render import key_jpeg
 
 
 class DeviceWorker(QThread):
     status = Signal(str, bool)
     event = Signal(object)
     raw = Signal(str)
+    frames = Signal(object)
+    screensaver_changed = Signal(bool)
 
     def __init__(self, preview=False, knob_press_state=1, parent=None):
         super().__init__(parent)
@@ -33,6 +35,7 @@ class DeviceWorker(QThread):
         self._last_status = None
         self._images = None
         self._brightness = 75
+        self._scene = None
 
     def upload(self, images):
         self._pending.put(("images", images))
@@ -43,6 +46,15 @@ class DeviceWorker(QThread):
     def device_command(self, token):
         self._pending.put(("command", token))
 
+    def scene(self, scene):
+        self._pending.put(("scene", scene))
+
+    def screensaver(self, active=True):
+        self._pending.put(("screensaver", active))
+
+    def activity(self):
+        self._pending.put(("activity", None))
+
     def stop(self):
         self._stop.set()
 
@@ -52,22 +64,27 @@ class DeviceWorker(QThread):
             self.status.emit(text, connected)
 
     def run(self):
-        if self.preview:
-            self._status("Preview mode · device output disabled")
-            return
         device = None
         lock = None
-        retry_at = heartbeat_at = 0
+        retry_at = heartbeat_at = next_frame = 0
+        owner = not self.preview
+        sleeping = force_saver = False
+        previous_saver = None
+        panel_jpeg = None
         try:
-            runtime = Path(os.environ.get("XDG_RUNTIME_DIR", str(Path.home() / ".cache")))
-            runtime.mkdir(parents=True, exist_ok=True)
-            lock = (runtime / "streamdock-linux-device.lock").open("a")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                self._status("Background controller active · editor only")
-                return
+            if self.preview:
+                self._status("Preview mode · device output disabled")
+            else:
+                runtime = Path(os.environ.get("XDG_RUNTIME_DIR", str(Path.home() / ".cache")))
+                runtime.mkdir(parents=True, exist_ok=True)
+                lock = (runtime / "streamdock-linux-device.lock").open("a")
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    owner = False
+                    self._status("Background controller active · editor preview")
             while not self._stop.is_set():
+                now = time.monotonic()
                 images = None
                 level = None
                 commands = []
@@ -82,54 +99,115 @@ class DeviceWorker(QThread):
                         self._brightness = level = value
                     elif kind == "command":
                         commands.append(value)
-                if device is None:
-                    if time.monotonic() < retry_at:
-                        self._stop.wait(.1)
-                        continue
-                    retry_at = time.monotonic() + 3
+                        if value == b"HAN":
+                            sleeping = True
+                        elif value == b"DIS":
+                            sleeping = False
+                            if self._scene:
+                                self._scene.invalidate()
+                            next_frame = 0
+                    elif kind == "scene":
+                        self._scene = value
+                        value.activate(now)
+                        if force_saver:
+                            value.preview_screensaver(now)
+                        next_frame = 0
+                    elif kind == "screensaver":
+                        force_saver = value
+                        if self._scene:
+                            if value:
+                                self._scene.preview_screensaver(now)
+                            else:
+                                self._scene.activity(now)
+                        next_frame = 0
+                    elif kind == "activity":
+                        force_saver = False
+                        if self._scene:
+                            self._scene.activity(now)
+                        next_frame = 0
+                if owner and device is None and now >= retry_at:
+                    retry_at = now + 3
                     devices = enumerate_devices()
                     if not devices:
                         self._status("Waiting for Mirabox N3 · 6603:1002")
-                        continue
-                    info = devices[0]
-                    if not (info.readable and info.writable):
+                    elif not (devices[0].readable and devices[0].writable):
+                        info = devices[0]
                         self._status(f"N3 detected · permission needed for {info.path}")
-                        continue
-                    try:
-                        device = N3Device(info).open()
+                    else:
+                        info = devices[0]
                         try:
-                            firmware = device.firmware_version()
-                        except OSError:
-                            firmware = "version unavailable"
-                        device.initialize(self._brightness)
-                        images = self._images
-                        self._status(f"Connected · N3 · {firmware}", True)
-                    except OSError as error:
-                        if device:
-                            device.close()
-                        device = None
-                        self._status(str(error))
-                        continue
+                            device = N3Device(info).open()
+                            try:
+                                firmware = device.firmware_version()
+                            except OSError:
+                                firmware = "version unavailable"
+                            device.initialize(self._brightness)
+                            panel_jpeg = None
+                            if sleeping:
+                                device.write(protocol.command(b"HAN"))
+                            if self._scene:
+                                self._scene.invalidate()
+                                next_frame = 0
+                            images = self._images
+                            self._status(f"Connected · N3 · {firmware}", True)
+                        except OSError as error:
+                            if device:
+                                device.close()
+                            device = None
+                            self._status(str(error))
                 try:
-                    if level is not None:
+                    if device and level is not None:
                         device.write(protocol.brightness(level))
-                    for token in commands:
-                        device.write(protocol.command(token))
-                    if images:
+                    if device:
+                        for token in commands:
+                            device.write(protocol.command(token))
+                    if device and images:
                         device.set_images(images)
-                    if time.monotonic() >= heartbeat_at:
+                    if self._scene and time.monotonic() >= next_frame:
+                        frame = self._scene.render(time.monotonic())
+                        if device and not sleeping and frame.background != panel_jpeg:
+                            device.set_background(frame.background)
+                            panel_jpeg = frame.background
+                            # A full-panel upload can cover existing icon pixels.
+                            self._scene.invalidate()
+                            frame = self._scene.render(time.monotonic())
+                        if frame.changed:
+                            self.frames.emit(tuple(image.tobytes() for image in frame.images))
+                            if device and not sleeping:
+                                device.set_key_images(frame.changed)
+                        if frame.screensaver != previous_saver:
+                            previous_saver = frame.screensaver
+                            self.screensaver_changed.emit(previous_saver)
+                        next_frame = time.monotonic() + frame.delay
+                    if device and time.monotonic() >= heartbeat_at:
                         device.write(protocol.heartbeat())
                         heartbeat_at = time.monotonic() + 5
-                    payload = device.read(.05)
-                    if payload:
+                    if not device:
+                        self._stop.wait(min(.03, max(.001, next_frame - time.monotonic())))
+                        continue
+                    for index in range(32):
+                        payload = device.read(min(.03, max(.001, next_frame - time.monotonic())) if index == 0 else 0)
+                        if not payload:
+                            break
                         self.raw.emit(payload[:64].hex(" "))
                         if payload.startswith(b"HANDLER"):
                             device.write(protocol.handshake())
                         event = protocol.decode_input(payload, knob_press_state=self.knob_press_state)
                         if event:
-                            self.event.emit(event)
+                            consumed = self._scene.activity(time.monotonic()) if self._scene else False
+                            force_saver = False
+                            next_frame = 0
+                            if sleeping:
+                                device.write(protocol.command(b"DIS"))
+                                sleeping = False
+                                if self._scene:
+                                    self._scene.invalidate()
+                                consumed = True
+                            if not consumed:
+                                self.event.emit(event)
                 except OSError as error:
-                    device.close()
+                    if device:
+                        device.close()
                     device = None
                     self._status(f"Disconnected · {error}")
         finally:
@@ -155,6 +233,10 @@ class Controller(QObject):
         self.worker = DeviceWorker(preview=preview, knob_press_state=knob_press_state, parent=self)
         self.runner = ActionRunner(navigate=self.navigation.emit, obs_handler=execute_obs)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="n3-actions")
+        self.media_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="n3-media")
+        self._media_cancel = None
+        self._media_future = None
+        self._scene_generation = 0
         self._queued_actions = 0
         self._closing = False
         self._mtime = self._get_mtime()
@@ -190,10 +272,32 @@ class Controller(QObject):
 
     def sync(self):
         self.worker.brightness(self.config.brightness)
-        try:
-            self.worker.upload([key_jpeg(key) for key in self.page.keys[:6]])
-        except (OSError, ValueError) as error:
-            self.message.emit(f"Cannot render key images: {error}")
+        if self._closing:
+            return
+        self._scene_generation += 1
+        generation = self._scene_generation
+        if self._media_cancel:
+            self._media_cancel.set()
+        if self._media_future:
+            self._media_future.cancel()
+        cancel = self._media_cancel = threading.Event()
+        keys = copy.deepcopy(self.page.keys[:6])
+        settings = copy.deepcopy(self.config.display)
+        future = self._media_future = self.media_executor.submit(DisplayScene, keys, settings, cancel=cancel)
+        def prepared(result):
+            if self._closing or cancel.is_set() or generation != self._scene_generation:
+                return
+            try:
+                scene = result.result()
+                for error in scene.errors:
+                    self.message.emit(f"Media: {error}")
+                self.worker.scene(scene)
+            except Exception as error:
+                self.message.emit(f"Cannot prepare display: {error}")
+        future.add_done_callback(prepared)
+
+    def preview_screensaver(self, active=True):
+        self.worker.screensaver(active)
 
     def reload_config(self):
         mtime = self._get_mtime()
@@ -273,6 +377,7 @@ class Controller(QObject):
         if self._queued_actions >= 32:
             self.message.emit("Action queue is full")
             return
+        self.worker.activity()
         key = copy.deepcopy(self.page.keys[index])
         self._queued_actions += 1
         def run():
@@ -290,6 +395,9 @@ class Controller(QObject):
         self._closing = True
         self.reload_timer.stop()
         self.runner.cancel()
+        if self._media_cancel:
+            self._media_cancel.set()
+        self.media_executor.shutdown(wait=True, cancel_futures=True)
         self.worker.stop()
         self.worker.wait(5000)
         self.executor.shutdown(wait=True, cancel_futures=True)

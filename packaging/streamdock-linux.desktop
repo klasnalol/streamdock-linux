@@ -5,5 +5,10 @@ Comment=Configure Mirabox N3 keys and knobs
 Exec=streamdock-linux
 Icon=input-keyboard
 Terminal=false
-Categories=Utility;Settings;
+Categories=Utility;
 StartupNotify=true
+Actions=Tray;
+
+[Desktop Action Tray]
+Name=Start in system tray
+Exec=streamdock-linux --tray

@@ -58,8 +58,15 @@ typing without a clipboard tool assumes a US keyboard layout.
 - Configure hotkeys, text, application launches, URLs, media, mouse events,
   sound playback, microphone controls, UDP messages, display controls, delays,
   multi-actions, navigation, and OBS Studio actions.
-- Choose your own local key artwork and background colors. Titles render in
-  memory. No vendor artwork is supplied.
+- Choose local static images, GIFs, animated WebP or short videos in **Artwork**.
+  Videos require `ffmpeg` and `ffprobe`. Titles render over the selected media.
+- **Background / screensaver…** configures a full-panel backdrop, a shared
+  animation over the six LCD key regions, and an idle clock, media or blank
+  screensaver. **Preview screensaver** starts it immediately. The first dock
+  interaction wakes it without running an action.
+- All three wheels default to left = volume down, right = volume up, and
+  press = mute. The diagram places the wheels on the right of the LCD keys.
+  Old stock wheel bindings migrate once; custom bindings are preserved.
 
 Changes save automatically to
 `$XDG_CONFIG_HOME/streamdock-linux/config.json` (normally
@@ -79,6 +86,25 @@ Those tools are already available on the development machine.
 
 Closing the editor keeps it in the tray when the desktop supports a tray;
 **Ctrl+Q** or the tray's Quit action stops it. No tray means closing quits.
+Minimizing also hides to the tray. Clicking the tray icon or launching the app
+again restores the existing editor.
+
+```sh
+./install.sh --autostart    # Install and start in the tray on future logins
+streamdock-linux --tray    # Start in the tray now
+./install.sh --no-autostart # Remove login startup
+```
+
+The installer uses an absolute launcher path for the desktop menu and login
+entry. A desktop without a system tray opens the editor even with `--tray`.
+The optional headless service below is an alternative to tray startup.
+
+Media files loop while the controller runs. Decoding is bounded to 600 frames,
+60 seconds and 128 MiB per clip; video is sampled at 10 fps. Display updates
+are capped at the configured 1–20 fps and may be slower on the device. The
+320×240 surrounding backdrop uses the first frame; animated pixels are sent
+to the six verified 64×64 key regions. Autonomous firmware animation and native
+stored screensavers are not implemented. No vendor artwork is supplied.
 
 ## Background controller and diagnostics
 

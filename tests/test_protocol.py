@@ -67,6 +67,18 @@ class PacketTests(unittest.TestCase):
             with self.subTest(key=key, size=len(jpeg)), self.assertRaises(ValueError):
                 list(protocol.image_reports(key, jpeg))
 
+    def test_full_panel_header_has_32bit_size_and_location_one(self):
+        jpeg = b"\xff\xd8" + bytes(65536) + b"\xff\xd9"
+        packets = list(protocol.background_reports(jpeg))
+        header = packets[0][1:]
+        self.assertEqual(header[:3], b"CRT")
+        self.assertEqual(header[5:8], b"LOG")
+        self.assertEqual(int.from_bytes(header[8:12], "big"), len(jpeg))
+        self.assertEqual(header[12], 1)
+        self.assertEqual(b"".join(packet[1:] for packet in packets[1:])[:len(jpeg)], jpeg)
+        self.assertTrue(protocol.is_upload_ack(input_fixture(0, 0)))
+        self.assertFalse(protocol.is_upload_ack(input_fixture(1, 1)))
+
 
 def input_fixture(code, state):
     # Vendor envelopes have ACK at 0, OK at 5, control at 9 and state at 10.

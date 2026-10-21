@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import uuid
 
-from PySide6.QtCore import QByteArray, QMimeData, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, QMimeData, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QDrag, QFont, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QColorDialog, QComboBox, QFileDialog, QFormLayout,
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
-from .model import AppConfig, ConfigError, KeyConfig, Page, Profile
+from .model import AppConfig, ConfigError, DisplayConfig, KeyConfig, Page, Profile
 from .render import key_image
 
 ACTION_LABELS = {
@@ -368,6 +368,76 @@ class SequenceDialog(QDialog):
         self.accept()
 
 
+class DisplaySettingsDialog(QDialog):
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Background and screensaver")
+        self.resize(590, 350)
+        root = QVBoxLayout(self)
+        description = label("Backgrounds cover the full LCD panel. GIF, animated WebP and video animate within the six key regions while the controller runs; the surrounding backdrop uses the first frame.", "muted")
+        description.setWordWrap(True)
+        root.addWidget(description)
+        form = QFormLayout()
+        self.background = QLineEdit(settings.background)
+        self.screensaver = QLineEdit(settings.screensaver)
+        for title, field in (("Background", self.background), ("Screensaver file", self.screensaver)):
+            row = QWidget()
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(field, 1)
+            layout.addWidget(button("Browse…", lambda checked=False, entry=field: self.browse(entry)))
+            layout.addWidget(button("Clear", field.clear))
+            form.addRow(title, row)
+        self.mode = QComboBox()
+        for title, mode in (("Moving clock", "clock"), ("Image / animation / video", "media"), ("Blank", "blank")):
+            self.mode.addItem(title, mode)
+        self.mode.setCurrentIndex(self.mode.findData(settings.screensaver_mode))
+        form.addRow("Screensaver", self.mode)
+        self.idle = QSpinBox()
+        self.idle.setRange(0, 86400)
+        self.idle.setValue(settings.idle_seconds)
+        self.idle.setSuffix(" seconds")
+        self.idle.setSpecialValueText("Disabled")
+        form.addRow("After dock inactivity", self.idle)
+        self.fps = QSpinBox()
+        self.fps.setRange(1, 20)
+        self.fps.setValue(settings.fps)
+        self.fps.setSuffix(" fps")
+        form.addRow("Animation limit", self.fps)
+        root.addLayout(form)
+        note = label("The first key press or wheel turn wakes the screensaver without running its action. Video requires ffmpeg. Use the Artwork field to assign an animation to a single key.", "muted")
+        note.setWordWrap(True)
+        root.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.validate_and_accept)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+
+    def browse(self, entry):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose image, animation or video", "",
+                                             "Media (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.mp4 *.m4v *.webm *.mov *.mkv *.avi);;All files (*)")
+        if path:
+            entry.setText(path)
+
+    def settings(self):
+        return DisplayConfig.from_dict({"background": self.background.text(), "screensaver": self.screensaver.text(),
+                                        "idle_seconds": self.idle.value(), "fps": self.fps.value(),
+                                        "screensaver_mode": self.mode.currentData()})
+
+    def validate_and_accept(self):
+        try:
+            settings = self.settings()
+            for path in (settings.background, settings.screensaver):
+                if path and not Path(path).expanduser().is_file():
+                    raise ValueError(f"File does not exist: {path}")
+            if settings.screensaver_mode == "media" and not settings.screensaver:
+                raise ValueError("Choose a screensaver file, or select the moving clock or blank mode")
+        except ValueError as error:
+            QMessageBox.warning(self, "Check display settings", str(error))
+            return
+        self.accept()
+
+
 class N3Canvas(QWidget):
     selected = Signal(int)
     activate = Signal(int)
@@ -401,13 +471,19 @@ class N3Canvas(QWidget):
                 self._tiles.append(None)
         self.update()
 
+    def set_frames(self, frames):
+        if len(frames) != 6 or any(len(raw) != 64 * 64 * 3 for raw in frames):
+            return
+        self._tiles = [QImage(raw, 64, 64, 64 * 3, QImage.Format.Format_RGB888).copy() for raw in frames]
+        self.update()
+
     def regions(self):
         controls = {}
         for i in range(6):
-            controls[i] = QRectF(312 + (i % 3) * 106, 74 + (i // 3) * 108, 88, 88)
+            controls[i] = QRectF(50 + (i % 3) * 106, 74 + (i // 3) * 108, 88, 88)
         for i in range(3):
-            controls[6 + i] = QRectF(334 + i * 105, 307, 44, 30)
-        for i, (x, y, radius) in enumerate(((95, 248, 31), (225, 248, 31), (160, 117, 49))):
+            controls[6 + i] = QRectF(72 + i * 106, 307, 44, 30)
+        for i, (x, y, radius) in enumerate(((439, 248, 31), (569, 248, 31), (504, 117, 49))):
             controls[9 + i] = QRectF(x - radius, y - radius, radius * 2, radius * 2)
             controls[12 + i * 2] = QRectF(x - radius - 33, y - 14, 26, 28)
             controls[13 + i * 2] = QRectF(x + radius + 7, y - 14, 26, 28)
@@ -432,7 +508,7 @@ class N3Canvas(QWidget):
         painter.setBrush(QColor("#121419"))
         painter.drawRoundedRect(QRectF(21, 24, 631, 334), 27, 27)
         painter.setPen(QPen(QColor("#343946"), 1))
-        painter.drawRoundedRect(QRectF(294, 55, 335, 252), 12, 12)
+        painter.drawRoundedRect(QRectF(32, 55, 335, 252), 12, 12)
         painter.setFont(QFont("sans-serif", 9))
         for i, rect in self.regions().items():
             active = i in self.pressed
@@ -457,7 +533,7 @@ class N3Canvas(QWidget):
                 text = str(i + 1) if i < 9 else ("‹" if i % 2 == 0 else "›")
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
         painter.setPen(QColor("#838c9f"))
-        painter.drawText(QRectF(78, 173, 170, 24), Qt.AlignmentFlag.AlignCenter, "MIRABOX N3")
+        painter.drawText(QRectF(422, 173, 170, 24), Qt.AlignmentFlag.AlignCenter, "MIRABOX N3")
         painter.end()
 
     def mousePressEvent(self, event):
@@ -522,6 +598,8 @@ class MainWindow(QMainWindow):
         self.controller.message.connect(self.show_message)
         self.controller.worker.status.connect(self.device_status)
         self.controller.highlighted.connect(self.highlight)
+        self.controller.worker.frames.connect(self.canvas.set_frames)
+        self.controller.worker.screensaver_changed.connect(self.screensaver_state)
         self.refresh()
         self._tray()
 
@@ -569,6 +647,10 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self.brightness)
         self.brightness_label = label("75%", "muted")
         left_layout.addWidget(self.brightness_label)
+        left_layout.addWidget(button("Background / screensaver…", self.display_settings))
+        self.saver_preview = button("Preview screensaver", self.toggle_screensaver)
+        self.saver_preview.setCheckable(True)
+        left_layout.addWidget(self.saver_preview)
         left_layout.addSpacing(12)
         left_layout.addWidget(label("Local profiles · no account required", "muted"))
         panels.addWidget(left)
@@ -682,6 +764,7 @@ class MainWindow(QMainWindow):
 
     def _tray(self):
         self.tray = None
+        self.tray_menu = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(self)
             pixmap = QPixmap(32, 32)
@@ -696,12 +779,35 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(pixmap))
             self.tray.setIcon(QIcon(pixmap))
             self.tray.setToolTip("StreamDock Linux")
-            menu = QMenu()
-            menu.addAction("Show editor", self.showNormal)
-            menu.addAction("Quit", self.quit)
-            self.tray.setContextMenu(menu)
-            self.tray.activated.connect(lambda reason: self.showNormal() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+            self.tray_menu = QMenu(self)
+            self.tray_menu.addAction("Show editor", self.show_editor)
+            self.tray_menu.addAction("Hide editor", self.hide)
+            self.tray_menu.addSeparator()
+            self.tray_menu.addAction("Quit", self.quit)
+            self.tray.setContextMenu(self.tray_menu)
+            self.tray.activated.connect(self.tray_activated)
+            self.tray.messageClicked.connect(self.show_editor)
+            QApplication.instance().setQuitOnLastWindowClosed(False)
             self.tray.show()
+
+    def show_editor(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.show_editor()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (event.type() == QEvent.Type.WindowStateChange and self.isMinimized()
+                and getattr(self, "tray", None) and QSystemTrayIcon.isSystemTrayAvailable()):
+            QTimer.singleShot(0, self.hide_if_minimized)
+
+    def hide_if_minimized(self):
+        if self.isMinimized():
+            self.hide()
 
     def refresh(self):
         self._loading = True
@@ -881,10 +987,24 @@ class MainWindow(QMainWindow):
         self.save()
 
     def choose_icon(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Choose key image", "", "Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)")
+        path, _ = QFileDialog.getOpenFileName(self, "Choose key artwork", "", "Images / animations / videos (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.mp4 *.m4v *.webm *.mov *.mkv *.avi)")
         if path:
             self.icon_path.setText(path)
             self.edit()
+            self.apply()
+
+    def display_settings(self):
+        dialog = DisplaySettingsDialog(self.controller.config.display, self)
+        if dialog.exec():
+            self.controller.config.display = dialog.settings()
+            self.apply()
+
+    def toggle_screensaver(self):
+        self.controller.preview_screensaver(self.saver_preview.isChecked())
+
+    def screensaver_state(self, active):
+        self.saver_preview.setChecked(active)
+        self.saver_preview.setText("Exit screensaver" if active else "Preview screensaver")
 
     def choose_color(self):
         key = self.controller.page.keys[self.selection]
@@ -1067,7 +1187,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message, 10000)
 
     def help(self):
-        QMessageBox.information(self, "StreamDock Linux", f"StreamDock Linux {__version__}\n\nEdit profiles on the left. Drag actions from the right onto an LCD key, round button or knob control. Use Apply to update the six key displays. Double-click a control to test its action.\n\nChanges save automatically. Close hides to the tray when available; Ctrl+Q quits.\n\nDevice permissions: install packaging/70-streamdock-n3.rules and reconnect the N3. Wayland hotkeys use /dev/uinput; Unicode text uses wl-copy.\n\nConfiguration: {self.controller.store.path}\n\nIndependent implementation; vendor marketplace, binary plugins, firmware updates, and animated backgrounds are not yet supported.")
+        QMessageBox.information(self, "StreamDock Linux", f"StreamDock Linux {__version__}\n\nEdit profiles on the left. Drag actions onto LCD keys, round buttons or wheel controls. Wheels turn left for volume down, right for volume up, and press to mute by default. Use Artwork for animated key icons and Background / screensaver for a shared backdrop or idle display.\n\nChanges save automatically. Close hides to the tray when available; Ctrl+Q quits. Animation playback needs the controller running.\n\nDevice permissions: install packaging/70-streamdock-n3.rules and reconnect the N3. Wayland hotkeys use /dev/uinput; Unicode text uses wl-copy.\n\nConfiguration: {self.controller.store.path}\n\nIndependent implementation; vendor marketplace, binary plugins and firmware updates are not supported.")
 
     def quit(self):
         self._closing = True
@@ -1076,9 +1196,11 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.save()
-        if self.tray and not self._closing:
+        if self.tray and QSystemTrayIcon.isSystemTrayAvailable() and not self._closing:
             self.hide()
             self.tray.showMessage("StreamDock Linux", "Still running in the tray. Use Quit to stop.")
             event.ignore()
         else:
             event.accept()
+            if self.tray:
+                QApplication.instance().quit()

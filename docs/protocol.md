@@ -36,8 +36,9 @@ bytes and no report-number prefix for this descriptor.
 | Legacy icon header | token `BAT`, bytes 10–11 JPEG size big-endian 16-bit, byte 12 one-based image index | `sendPicSizeCommand` at `0x1800258d0` |
 | Legacy icon body | Raw JPEG in 1024-byte chunks, final chunk zero-padded | `writeDataToHidDevice` at `0x1800289d0`, wired branch; output via `writeData` at `0x180028470` |
 | Finish image batch | token `STP` | `getFinishCommand` at `0x18001db90` |
+| Full-panel background | `LOG`, bytes 8–11 big-endian 32-bit JPEG size, byte 12 = 1; 1024-byte chunks, completion ACK, then `STP` | Original N3V25 logo/background branch and SDK transport; see [animation notes](animation-protocol.md) |
 
-Only six LCD image slots are exposed. Generated images are 64×64 JPEG, rotated
+Six indexed LCD image slots are exposed. Generated images are 64×64 JPEG, rotated
 90 degrees clockwise (`Pillow.rotate(-90)`). The public SDK's N3V25 definition
 agrees on the size/angle; the Windows main encoder's `MBox-N3 ` branch selects
 JPEG and +90 in Qt's coordinate system. [Qt rotation](https://doc.qt.io/qt-6/qtransform.html#rotate)
@@ -54,6 +55,23 @@ ACK waits, wireless retries, and firmware update paths. These are **not**
 implicitly treated as N3 display support. The project does not flash firmware
 or send inferred update commands. The initial BAT transfer's 2 ms pacing is a
 host implementation choice; it has not been measured as a hardware requirement.
+
+The full 320×240 panel is a separate background layer. A clockwise-rotated
+240×320 black JPEG uploaded via `LOG` location 1 received a completion ACK, and
+the user confirmed that the previous wallpaper was gone around the icons.
+The controller initializes that layer and waits for completion before restoring
+the indexed icons; input received while waiting is deferred rather than lost.
+It updates the stored backdrop on scene/idle changes, not on each key animation
+frame. Firmware places the indexed icons; their exact panel coordinates remain
+unestablished, so the host does not invent coordinates for them.
+
+Live repeated animation transfers initially returned Linux `EPROTO`. Slower
+pacing and alternative JPEG encodings did not resolve it. This is a USB transfer
+failure, not a Python exception crash. The kernel documents possible bit-stuff,
+response and hardware/cable causes; it does not identify a unique cause from
+this code. See [Linux USB errors](https://docs.kernel.org/driver-api/usb/error-codes.html).
+A cable/port comparison is pending; it must not be reported as a confirmed
+power or cable diagnosis.
 
 ## Input records
 

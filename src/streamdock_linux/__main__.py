@@ -24,6 +24,7 @@ def parser():
     result.add_argument("--knob-press-state", type=int, choices=(0, 1), default=1,
                         help="Firmware encoder press convention, default 1 (verified V25 N3)")
     result.add_argument("--screenshot", type=Path, help="Save an editor screenshot; implies preview mode")
+    result.add_argument("--tray", action="store_true", help="Start in system tray; show editor if no tray is available")
     return result
 
 
@@ -69,6 +70,8 @@ def main(argv=None):
     args = parser().parse_args(argv)
     if args.seconds < 0:
         parser().error("--seconds must be nonnegative")
+    if args.tray and (args.daemon or args.monitor or args.diagnose):
+        parser().error("--tray requires the graphical editor")
     if args.diagnose:
         print(json.dumps(diagnose(), indent=2))
         return 0
@@ -90,16 +93,34 @@ def main(argv=None):
     app.setApplicationName("StreamDock Linux")
     app.setOrganizationName("StreamDock Linux")
     store = ConfigStore(args.config)
+    instance = None
+    if not args.daemon and not preview:
+        from .desktop import EditorInstance
+        try:
+            instance = EditorInstance(store.path, app)
+            if not instance.acquire():
+                if instance.notify(show=not args.tray):
+                    return 0
+                print("An editor is already running but cannot be reached. Try launching again.", file=sys.stderr)
+                return 2
+        except OSError as error:
+            print(f"Cannot create editor instance: {error}", file=sys.stderr)
+            return 2
     try:
         config = store.load()
     except (OSError, ValueError) as error:
+        if instance:
+            instance.close()
         print(f"Cannot load configuration: {error}", file=sys.stderr)
         return 2
     controller = Controller(config, store, preview=preview, knob_press_state=args.knob_press_state)
     if not args.daemon:
         from .ui import MainWindow
         window = MainWindow(controller)
-        window.show()
+        if instance:
+            instance.activate_requested.connect(window.show_editor)
+        if not args.tray or not window.tray or args.screenshot:
+            window.show_editor()
     else:
         controller.worker.status.connect(lambda text, connected: print(text, flush=True))
         controller.message.connect(lambda text: print(text, flush=True))
@@ -140,6 +161,8 @@ def main(argv=None):
         controller.deleteLater()
         signal_timer.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        if instance:
+            instance.close()
 
 
 if __name__ == "__main__":
