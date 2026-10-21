@@ -70,8 +70,18 @@ pacing and alternative JPEG encodings did not resolve it. This is a USB transfer
 failure, not a Python exception crash. The kernel documents possible bit-stuff,
 response and hardware/cable causes; it does not identify a unique cause from
 this code. See [Linux USB errors](https://docs.kernel.org/driver-api/usb/error-codes.html).
-A cable/port comparison is pending; it must not be reported as a confirmed
-power or cable diagnosis.
+After the user changed the connection, the N3 appeared directly on another USB
+controller (`usb-0000:0c:00.0-2/input0`). A 45-second run completed 308 display
+batches / 1,549 JPEG tiles with no EPROTO or disconnections, including successful
+full-panel background and screensaver acknowledgments. This supports a problem
+with the previous connection; it does not isolate cable, power or host-controller
+behavior. A GET_REPORT firmware query timed out on this connection, but normal
+initialization and image uploads proceeded successfully.
+The user confirmed visible animation, the idle screensaver, and restoration of
+the key labels after turning a wheel. Test controls had no action assignments.
+The original test fixture intentionally assigned a color-cycling animation to
+Copy; this continued after waking as configured. That test-only assignment was
+then removed. The user's saved Copy key has no animated artwork.
 
 ## Input records
 
